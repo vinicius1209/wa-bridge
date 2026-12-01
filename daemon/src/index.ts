@@ -1,13 +1,15 @@
 /**
  * Bootstrap do wa-daemon: costura os módulos e define a ordem de inicialização.
  */
-import { loadConfig, restrictStateDirs } from './config.js';
+import { dirname } from 'node:path';
+import { loadConfig, restrictLogFiles, restrictStateDirs } from './config.js';
 import { createApi } from './api/server.js';
 import { EventHub } from './events/hub.js';
 import { MediaProcessor } from './media/processor.js';
 import { Audit } from './obs/audit.js';
 import { createLogger } from './obs/log.js';
 import { Metrics } from './obs/metrics.js';
+import { silenceSignalConsole } from './obs/signal-console.js';
 import { StatusProvider } from './obs/status.js';
 import { SendGate } from './send/gate.js';
 import { RETENTION_INTERVAL_MS, runRetention } from './store/retention.js';
@@ -20,9 +22,12 @@ const SHUTDOWN_TIMEOUT_MS = 8_000;
 async function main(): Promise<void> {
   const config = loadConfig();
   const log = createLogger({ level: config.logLevel, file: config.logFile });
+  // Antes de qualquer socket: a libsignal imprime as chaves da sessão no console.
+  silenceSignalConsole(log);
 
   log.info({ home: config.home, port: config.port, version: config.version }, 'iniciando wa-daemon');
   for (const warning of restrictStateDirs(config)) log.warn(warning);
+  for (const warning of restrictLogFiles(dirname(config.logFile))) log.warn(warning);
 
   // 1. Persistência primeiro: todo o resto depende do store.
   const store = new Store(config.dbPath);
@@ -44,6 +49,7 @@ async function main(): Promise<void> {
     home: config.home,
     historyDays: config.historyDays,
     deviceName: config.deviceName,
+    stallReconnectMs: config.stallReconnectMinutes * 60_000,
   });
   const reapplied = wa.reapplyStoredChanges();
   if (reapplied > 0) log.info({ reapplied }, 'edições e exclusões gravadas como mensagem foram reaplicadas');

@@ -3,11 +3,11 @@
  * da pasta de estado.
  */
 import { strict as assert } from 'node:assert';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, before, test } from 'node:test';
-import { loadConfig, restrictStateDirs } from '../src/config.js';
+import { loadConfig, restrictLogFiles, restrictStateDirs } from '../src/config.js';
 
 const VARS = [
   'WA_BRIDGE_HOME',
@@ -114,6 +114,25 @@ test('restrictStateDirs corrige pasta que já existia com 755', () => {
   assert.deepEqual(warnings, []);
   assert.equal(statSync(home).mode & 0o777, 0o700);
   assert.equal(statSync(join(home, 'auth')).mode & 0o777, 0o700);
+});
+
+test('restrictLogFiles fecha a pasta de logs e os .log que nasceram com 644', () => {
+  const home = useHome('logs');
+  const logs = join(home, 'logs');
+  mkdirSync(logs, { recursive: true });
+  chmodSync(logs, 0o755);
+  writeFileSync(join(logs, 'launchd.out.log'), '');
+  chmodSync(join(logs, 'launchd.out.log'), 0o644);
+  writeFileSync(join(logs, 'leia-me.txt'), '');
+  chmodSync(join(logs, 'leia-me.txt'), 0o644);
+  assert.deepEqual(restrictLogFiles(logs), []);
+  assert.equal(statSync(logs).mode & 0o777, 0o700);
+  assert.equal(statSync(join(logs, 'launchd.out.log')).mode & 0o777, 0o600);
+  assert.equal(statSync(join(logs, 'leia-me.txt')).mode & 0o777, 0o644);
+});
+
+test('restrictLogFiles ignora pasta de logs que ainda não existe', () => {
+  assert.deepEqual(restrictLogFiles(join(dir, 'sem-logs')), []);
 });
 
 test('restrictStateDirs devolve aviso em vez de lançar quando o chmod falha', () => {

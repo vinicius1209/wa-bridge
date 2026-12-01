@@ -3,7 +3,7 @@
  * Todo estado de runtime vive sob WA_BRIDGE_HOME e nada é escrito fora dele.
  */
 import { randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { VERSION } from './version.js';
@@ -72,6 +72,11 @@ export interface Config {
   mediaConcurrency: number;
   /** Nome com que o daemon aparece em "Aparelhos conectados" no celular (só no pareamento). */
   deviceName: string;
+  /**
+   * Minutos com a conexão aberta sem nenhuma mensagem recebida de outra pessoa até o
+   * daemon reconectar para puxar a fila do servidor; `0` desliga.
+   */
+  stallReconnectMinutes: number;
   retention: RetentionConfig;
   logLevel: string;
   version: string;
@@ -205,6 +210,7 @@ export function loadConfig(): Config {
     historyDays: intEnv('WA_HISTORY_DAYS', 7, 0),
     mediaConcurrency: intEnv('WA_MEDIA_CONCURRENCY', 10, 1),
     deviceName: deviceNameEnv(),
+    stallReconnectMinutes: intEnv('WA_STALL_RECONNECT_MINUTES', 15, 0),
     retention: {
       messagesDays: intEnv('WA_RETENTION_MESSAGES_DAYS', 0, 0),
       mediaDays: intEnv('WA_RETENTION_MEDIA_DAYS', 30, 0),
@@ -231,6 +237,35 @@ export function restrictStateDirs(config: Pick<Config, 'home' | 'authDir'>): str
       chmodSync(dir, 0o700);
     } catch (error) {
       warnings.push(`não foi possível aplicar chmod 700 em ${dir}: ${(error as Error).message}`);
+    }
+  }
+  return warnings;
+}
+
+/**
+ * Restringe a pasta de logs (700) e os `.log` dentro dela (600) ao dono.
+ *
+ * O `launchd.out.log` e o `launchd.err.log` são criados pelo launchd com 644, e versões
+ * antigas do daemon deixaram neles as chaves da sessão Signal (ver `obs/signal-console.ts`).
+ * Pasta inexistente não é erro (primeiro boot, ou logs fora da home). Devolve avisos em vez
+ * de lançar, pelo mesmo motivo de `restrictStateDirs`.
+ */
+export function restrictLogFiles(logDir: string): string[] {
+  if (!existsSync(logDir)) return [];
+  const warnings: string[] = [];
+  const targets: Array<[string, number]> = [[logDir, 0o700]];
+  try {
+    for (const name of readdirSync(logDir)) {
+      if (name.endsWith('.log')) targets.push([join(logDir, name), 0o600]);
+    }
+  } catch (error) {
+    warnings.push(`não foi possível listar ${logDir}: ${(error as Error).message}`);
+  }
+  for (const [path, mode] of targets) {
+    try {
+      chmodSync(path, mode);
+    } catch (error) {
+      warnings.push(`não foi possível aplicar chmod ${mode.toString(8)} em ${path}: ${(error as Error).message}`);
     }
   }
   return warnings;

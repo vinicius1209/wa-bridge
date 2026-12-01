@@ -54,6 +54,19 @@ const LOGOUT_TIMEOUT_MS = 5_000;
 
 const DAY_MS = 86_400_000;
 
+/** De quanto em quanto tempo o vigia confere se a entrada de mensagens travou. */
+const STALL_CHECK_INTERVAL_MS = 60_000;
+
+/**
+ * Cada reconexão do vigia que não traz nenhuma mensagem dobra a espera da próxima, até
+ * 4x o limite (15 → 30 → 60 min no padrão): de madrugada o silêncio é real, e reconectar
+ * a cada 15 min sem motivo não ajuda ninguém.
+ */
+const STALL_MAX_BACKOFF_EXPONENT = 2;
+
+/** Envio recente (texto, mídia, digitação): o vigia não derruba o socket no meio dele. */
+const STALL_OUTBOUND_GRACE_MS = 120_000;
+
 /**
  * De onde veio a mensagem: `live` (chegou agora), `offline` (fila entregue na reconexão,
  * o Baileys marca como `append`) ou `history` (sincronização do pareamento).
@@ -335,6 +348,11 @@ export interface WhatsAppConnectionDeps {
   historyDays: number;
   /** Nome em "Aparelhos conectados" no celular; o WhatsApp só lê no pareamento. */
   deviceName: string;
+  /**
+   * Tempo com a conexão aberta sem receber mensagem de outra pessoa até reconectar
+   * (`0` ou ausente desliga o vigia). Ver `checkStall`.
+   */
+  stallReconnectMs?: number;
 }
 
 /** Conexão Baileys com o WhatsApp, única para todo o daemon. */
@@ -358,6 +376,14 @@ export class WhatsAppConnection {
   private readonly listeners: Array<(m: StoredMessage, raw: WAMessageContent) => void> = [];
   /** Última cota de conversas novas que o WhatsApp mandou; some quando o ciclo acaba. */
   private newChatQuota: NewChatQuota | null = null;
+  private readonly stallReconnectMs: number;
+  private stallTimer: NodeJS.Timeout | null = null;
+  /** Última mensagem de outra pessoa que chegou (ou a abertura da conexão, se depois). */
+  private lastIncomingAt = Date.now();
+  /** Último envio ou digitação feito por este socket. */
+  private lastOutboundAt = 0;
+  /** Reconexões seguidas do vigia que não trouxeram nenhuma mensagem. */
+  private stallStrikes = 0;
 
   constructor(deps: WhatsAppConnectionDeps) {
     this.store = deps.store;
@@ -366,6 +392,7 @@ export class WhatsAppConnection {
     this.mediaDir = join(deps.home, 'media');
     this.historyDays = deps.historyDays;
     this.deviceName = deps.deviceName;
+    this.stallReconnectMs = deps.stallReconnectMs ?? 0;
   }
 
   /** Abre a conexão com o WhatsApp, restaurando credenciais salvas quando existirem. */
@@ -465,6 +492,9 @@ export class WhatsAppConnection {
     // chegou com o daemon parado.
     socket.ev.on('messages.upsert', ({ messages, type }) => {
       if (socket !== this.socket) return;
+      // Só mensagem de outra pessoa prova que a entrada anda: as enviadas pelo celular do
+      // próprio usuário continuam chegando mesmo com a entrada travada (visto em 01/12/2026).
+      if (messages.some((m) => !m.key.fromMe)) this.noteIncoming();
       const source: IngestSource = type === 'notify' ? 'live' : 'offline';
       for (const message of messages) this.handleIncomingMessage(message, source);
     });
@@ -543,7 +573,51 @@ export class WhatsAppConnection {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    if (this.stallTimer) {
+      clearInterval(this.stallTimer);
+      this.stallTimer = null;
+    }
     this.retireSocket();
+  }
+
+  /** Mensagem de outra pessoa chegou: a entrada está andando. */
+  private noteIncoming(at = Date.now()): void {
+    this.lastIncomingAt = at;
+    this.stallStrikes = 0;
+  }
+
+  /** Liga o vigia uma vez por processo; ele mesmo ignora os momentos sem conexão aberta. */
+  private startStallWatch(): void {
+    if (this.stallReconnectMs <= 0 || this.stallTimer || this.closed) return;
+    this.stallTimer = setInterval(() => this.checkStall(), STALL_CHECK_INTERVAL_MS);
+    this.stallTimer.unref();
+  }
+
+  /**
+   * Vigia da entrada de mensagens. O Baileys 7 (visto na rc14) às vezes para de entregar o
+   * que chega de outras pessoas com a conexão "aberta", por mais de uma hora, e o
+   * atrasado só vem quando o socket reconecta (fila `append`). Sem mensagem de outra
+   * pessoa por `stallReconnectMs`, reconecta para puxar essa fila. Devolve `true` quando
+   * reconectou.
+   */
+  private checkStall(now = Date.now()): boolean {
+    if (this.closed || this.stallReconnectMs <= 0) return false;
+    if (this.sessionState.state !== 'open' || !this.socket || this.reconnectTimer) return false;
+    if (now - this.lastOutboundAt < STALL_OUTBOUND_GRACE_MS) return false;
+    const limit = this.stallReconnectMs * 2 ** Math.min(this.stallStrikes, STALL_MAX_BACKOFF_EXPONENT);
+    const idle = now - this.lastIncomingAt;
+    if (idle < limit) return false;
+    this.stallStrikes += 1;
+    this.lastIncomingAt = now;
+    this.log.warn(
+      { semMensagemHaMin: Math.round(idle / 60_000), tentativa: this.stallStrikes },
+      'nenhuma mensagem recebida com a conexão aberta; reconectando para puxar a fila do servidor',
+    );
+    this.connect().catch((error: unknown) => {
+      this.log.error({ error }, 'falha ao reconectar pelo vigia de entrada');
+      this.scheduleReconnect();
+    });
+    return true;
   }
 
   /**
@@ -659,6 +733,9 @@ export class WhatsAppConnection {
         lastError: null,
       };
       this.log.info({ me: this.sessionState.me }, 'conexão com o WhatsApp aberta');
+      // A contagem do vigia recomeça a cada conexão: a fila offline chega logo em seguida.
+      this.lastIncomingAt = Math.max(this.lastIncomingAt, Date.now());
+      this.startStallWatch();
       // Sem isto todo grupo fica "(sem nome)" e o agente não tem como saber qual ler —
       // nem quem são os membros, que é o que permite @marcar alguém.
       void this.syncGroups();
@@ -984,6 +1061,9 @@ export class WhatsAppConnection {
   /** Garante um socket conectado, ou lança erro explícito. */
   private requireSocket(): WASocket {
     if (!this.socket) throw new Error('WhatsApp não conectado');
+    // Toda ação ativa (envio, digitação, leitura, reação) passa por aqui: o vigia de
+    // entrada espera ela assentar antes de derrubar o socket.
+    this.lastOutboundAt = Date.now();
     return this.socket;
   }
 
