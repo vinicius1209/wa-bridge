@@ -25,6 +25,7 @@ import QRCode from 'qrcode';
 import type { GroupParticipant, Logger, MessageType, NewChatQuota, SessionState, StoredMessage } from '../types.js';
 import { removeMediaFiles } from '../store/retention.js';
 import type { MessageChange, MessageChangeResult, Store } from '../store/store.js';
+import { type FrameNode, OfflineDrain } from './offline-drain.js';
 import { isDeviceSyncProtocolType, isMediaCopyAssociation, messageChangeKind } from './protocol.js';
 
 /** Métricas mínimas exigidas pela assinatura do contrato (ver `obs/metrics.ts`). */
@@ -63,6 +64,9 @@ const STALL_CHECK_INTERVAL_MS = 60_000;
  * a cada 15 min sem motivo não ajuda ninguém.
  */
 const STALL_MAX_BACKOFF_EXPONENT = 2;
+
+/** De quanto em quanto tempo o drenador confere se a entrega da fila offline parou. */
+const OFFLINE_DRAIN_TICK_MS = 2_000;
 
 /** Envio recente (texto, mídia, digitação): o vigia não derruba o socket no meio dele. */
 const STALL_OUTBOUND_GRACE_MS = 120_000;
@@ -378,6 +382,8 @@ export class WhatsAppConnection {
   private newChatQuota: NewChatQuota | null = null;
   private readonly stallReconnectMs: number;
   private stallTimer: NodeJS.Timeout | null = null;
+  /** Relógio do drenador da fila offline do socket atual. */
+  private drainTimer: NodeJS.Timeout | null = null;
   /** Última mensagem de outra pessoa que chegou (ou a abertura da conexão, se depois). */
   private lastIncomingAt = Date.now();
   /** Último envio ou digitação feito por este socket. */
@@ -442,6 +448,22 @@ export class WhatsAppConnection {
       syncFullHistory: false,
     });
     this.socket = socket;
+
+    // Fila offline lote a lote (o Baileys só pede o primeiro). Ver `offline-drain.ts`.
+    const drain = new OfflineDrain({
+      sendNode: (node) => socket.sendNode(node as Parameters<WASocket['sendNode']>[0]),
+      log: this.log,
+    });
+    this.stopOfflineDrain();
+    socket.ws.on('frame', (frame: FrameNode) => {
+      if (socket !== this.socket) return;
+      drain.onFrame(frame);
+    });
+    this.drainTimer = setInterval(() => {
+      if (socket !== this.socket) return;
+      drain.tick();
+    }, OFFLINE_DRAIN_TICK_MS);
+    this.drainTimer.unref();
 
     socket.ev.on('creds.update', saveCreds);
 
@@ -655,7 +677,15 @@ export class WhatsAppConnection {
   }
 
   /** Desliga o socket atual sem que o `close` dele dispare reconexão (o handler o ignora). */
+  private stopOfflineDrain(): void {
+    if (this.drainTimer) {
+      clearInterval(this.drainTimer);
+      this.drainTimer = null;
+    }
+  }
+
   private retireSocket(): void {
+    this.stopOfflineDrain();
     const previous = this.socket;
     this.socket = null;
     if (!previous) return;
