@@ -77,6 +77,12 @@
       </svg>
       <span>wa-bridge</span>
       <span id="brand-account" class="instance hidden" title="Rótulo desta instância (account.json)"></span>
+      <div class="account-switch hidden" id="account-switch">
+        <button class="instance account-btn" id="account-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="account-menu" title="Trocar de conta">
+          <span id="account-btn-label"></span><svg class="ic chev-down"><use href="#i-chev"/></svg>
+        </button>
+        <div class="account-menu hidden" id="account-menu" role="menu" aria-label="Contas desta máquina"></div>
+      </div>
     </div>
 
     <button class="search-trigger" id="open-search" aria-label="Buscar mensagens (atalho ⌘K)">

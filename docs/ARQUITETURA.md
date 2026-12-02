@@ -39,7 +39,8 @@ e não contém nenhuma lógica de negócio — só traduz tool call → HTTP →
   sistema (sem arquivo de fonte externo). Atualiza a cada 10s com `X-WA-Agent: dashboard`
   e lê o `/events` com `fetch` (o `EventSource` do navegador não manda o token). Todo texto
   vindo do daemon entra por `textContent`, nunca `innerHTML`. `?mock=1|empty|error|pairing|close`
-  exercita cada estado sem o daemon (`dashboard/mock-data.js`).
+  exercita cada estado sem o daemon (`dashboard/mock-data.js`). Com mais de um número na
+  máquina, o rótulo do topo vira um seletor de conta (ver `GET /instances`).
 - **Dev**: `tsx` para rodar, `tsc` para build. Sem bundler.
 
 Nada de ORM, nada de framework de frontend. Zero dependência nativa. Docker é opcional
@@ -88,6 +89,7 @@ de `src/` ou `dist/`; os `package.json` dos workspaces não têm `version`.
 ├── logs/daemon.log  JSONL do pino
 ├── blocklist.json
 ├── account.json     opcional: { label, description, color } da conta desta instância
+├── .env             opcional: variáveis só desta instância (porta, nome do aparelho...)
 └── token            Bearer token do HTTP, gerado no primeiro boot, chmod 600
 ```
 
@@ -95,6 +97,18 @@ Um daemon serve exatamente uma conta WhatsApp. Mais de um número = mais de uma
 instância, cada uma com `WA_BRIDGE_HOME` e `WA_BRIDGE_PORT` próprios. `account.json`
 é só leitura (lido no boot); inválido falha o boot. `label` aparece no painel,
 `description` vira a instrução do servidor MCP, `color` (`#rrggbb`) é o destaque do painel.
+
+O `.env` da instância é lido pelo `./wa-bridge` e pelo `bin/wa-bridge-daemon`
+(`load_wa_env` em `bin/load-dotenv.sh`). Precedência: ambiente, depois
+`$WA_BRIDGE_HOME/.env`, depois o `.env` da raiz, que vale para todas as instâncias. A pasta
+da instância vem do ambiente, senão do `.env` da raiz, senão `~/.wa-bridge`; um
+`WA_BRIDGE_HOME` dentro do `.env` da instância é ignorado. Valor vazio é pulado em qualquer
+`.env`, então não anula o de um arquivo de menor prioridade: para desligar algo numa
+instância só, tire a variável do `.env` da raiz. Com `WA_BRIDGE_PORT` no `.env`
+da instância, basta `WA_BRIDGE_HOME` para os comandos do script acharem o daemon certo.
+
+`WA_BRIDGE_INSTANCES` (no `.env` da raiz, a mesma lista para todas) diz ao painel quais
+contas existem na máquina, para o seletor de conta.
 
 Nada fora de `WA_BRIDGE_HOME` é escrito em runtime. No boot o daemon aplica `chmod 700`
 em `WA_BRIDGE_HOME` e em `auth/` (`restrictStateDirs`), porque `mkdir` com `mode` só vale
@@ -109,6 +123,7 @@ Docker), vira aviso no log, nunca falha de boot.
 | `WA_BRIDGE_PORT` | `7788` | porta HTTP (sempre bind em `127.0.0.1`) |
 | `WA_BRIDGE_TOKEN` | lido de `$WA_BRIDGE_HOME/token` | Bearer |
 | `WA_BRIDGE_URL` | `http://127.0.0.1:7788` | usado só pelo mcp-shim |
+| `WA_BRIDGE_INSTANCES` | vazio | instâncias da máquina para o seletor de conta do painel: `porta[:portaPública]` separadas por vírgula (`7788:8443,7789:8444`); a porta pública é a da tailnet. Inválida falha o boot; vazia desliga o seletor |
 | `WA_AGENT_NAME` | `unknown` | identidade do agente chamador (para métricas) |
 | `WA_ACCOUNT_LABEL` | `description`/`label` de `account.json` | usado só pelo mcp-shim: sobrescreve a descrição da conta |
 | `WHISPER_BIN` | `whisper-cli` | binário de transcrição |
@@ -132,8 +147,8 @@ Docker), vira aviso no log, nunca falha de boot.
 | `LOG_LEVEL` | `info` | |
 
 As variáveis inteiras novas (`WA_HISTORY_DAYS`, `WA_MEDIA_CONCURRENCY`, `WA_RETENTION_*`)
-falham o boot se vierem inválidas, em vez de virar `NaN`. O serviço launchd lê o `.env`
-pelo `bin/wa-bridge-daemon`, então valem igual no script e no serviço.
+falham o boot se vierem inválidas, em vez de virar `NaN`. O serviço launchd lê os `.env`
+(da instância e da raiz) pelo `bin/wa-bridge-daemon`, então valem igual no script e no serviço.
 
 ## Tipos (resumo — a definição real está em `daemon/src/types.ts`)
 
@@ -255,7 +270,7 @@ export class WhatsAppConnection {
             quoted?: WAMessage, mentions?: string[]): Promise<string>;
   getGroupParticipants(jid: string,
     opts?: { refresh?: boolean; maxAgeMs?: number }): Promise<GroupParticipant[]>;
-  setPresence(chatJid: string, p: 'composing' | 'paused'): Promise<void>;  // nunca available
+  markOffline(): Promise<void>;            // `unavailable` de novo; fim de todo envio
   markRead(chatJid: string): Promise<void>;
   react(chatJid: string, messageId: string, emoji: string): Promise<void>;
   editMessage(chatJid: string, messageId: string, text: string): Promise<void>;
@@ -519,10 +534,15 @@ aborto; não documente como proteção contra banimento):
 - leitura antes de começar: 1500–4000ms
 - digitação: ~5 chars/s, **jitter log-normal** (σ≈0.25), teto de 20000ms por bubble
 - pausa entre bubbles: 800–2500ms
-- `composing` reemitido a cada 8000ms (expira no WhatsApp)
-- `paused` entre bubbles, ao final e ao abortar. **Nunca `available`**: o socket sobe com
-  `markOnlineOnConnect: false` e o daemon nunca aparece online, porque um aparelho online
-  faz o celular parar de notificar
+- `composing` reemitido a cada 8000ms e `paused` entre bubbles, ao final e ao abortar,
+  pelo callback `presence`. **O gate passa um callback vazio**: o daemon não mostra
+  "digitando" nem assina a presença de ninguém (`presenceSubscribe`), e só o tempo do
+  plano vale
+- o motivo é o celular do usuário: um aparelho vinculado em uso faz o celular parar de
+  notificar. O socket sobe com `markOnlineOnConnect: false` (nunca `available`), mas
+  enviar com "digitando" e assinatura de presença deixava o aparelho em uso até o próximo
+  restart, mesmo mandando `unavailable` depois. Hoje todo envio termina com `markOffline`
+  (`unavailable` de novo), e `react`, `markRead`, `editMessage` e `deleteMessage` também
 - total limitado por `WA_SEND_MAX_DELAY_MS`; se o plano estourar, comprime
   proporcionalmente em vez de truncar texto
 - `shouldAbort()` é consultado antes de CADA bubble — é o que faz `wa_cancel` funcionar
@@ -602,6 +622,34 @@ export class StatusProvider {
 O serviço é detectado pelo ambiente: o launchd põe o rótulo do job em `XPC_SERVICE_NAME`,
 o systemd define `INVOCATION_ID`, e o Docker deixa `/.dockerenv`. Nada do retrato é
 segredo: sem token, credencial nem número.
+
+### `daemon/src/obs/instances.ts`
+
+```ts
+export type InstanceState = SessionStatus | 'offline' | 'unknown';
+export interface InstanceView {
+  port: number; publicPort: number | null;
+  label: string | null; color: string | null;   // cor só #rrggbb
+  state: InstanceState; self: boolean;
+}
+export class InstanceDirectory {
+  constructor(deps: { config: Pick<Config, 'port' | 'account' | 'instances'>;
+                      wa: Pick<WhatsAppConnection, 'getSessionState'>;
+                      fetchHealth?: (port: number) => Promise<unknown> });
+  list(): Promise<InstanceView[]>;                 // GET /instances
+}
+// config.ts
+export function parseInstances(raw: string | undefined): InstanceRef[];
+```
+
+A própria instância vem de `account.json` e do estado da sessão, sem HTTP. As outras vêm
+de `GET http://127.0.0.1:<porta>/health` (sem token, timeout de 1,5s, sem seguir
+redirecionamento), em paralelo; host fixo e portas só da configuração, nunca do request.
+A resposta é dado não confiável: sem `ok: true` ou sem resposta vira `offline`; rótulo só
+texto, aparado e com até 40 caracteres; cor só `#rrggbb`; estado fora dos conhecidos vira
+`unknown`. Nada de `description`, `tokenPath` ou versão das outras sai na lista. Se a porta
+desta instância não estiver em `WA_BRIDGE_INSTANCES`, ela entra no começo, sem porta
+pública, e o boot avisa no log.
 
 ### Desligamento (`index.ts`)
 
@@ -743,6 +791,7 @@ janela anterior, para a variação) e `byAgent[].lastCallAt`.
 | GET | `/gate` | — | `GateSnapshot`: `sendsLastHour`, `sendsPerHour`, `quietHours { active, window }`, `draftTtlMs`, `drafts: PendingDraftView[]`, `sends: ActiveSendView[]` |
 | POST | `/gate/drafts/:id/discard` | — | `{ discarded }`; `id` é `draftIdFor(token)`, 404 `DRAFT_NOT_FOUND` se não houver |
 | GET | `/status` | — | `StatusSnapshot`: versão, pid, Node, serviço (`launchd (<rótulo>)`, `systemd`, `docker` ou `null`), schema, tamanho do banco, mídia em disco (medida no máximo 1x/min), retenção com a última rodada, dias de histórico, fila de mídia, streams abertos, modelo do whisper e permissão da pasta de estado |
+| GET | `/instances` | — | `{ instances: InstanceView[] }` na ordem de `WA_BRIDGE_INSTANCES`; sem a variável, só esta instância |
 | GET | `/dashboard` | — | painel (HTML estático) |
 
 ### Painel e o token de confirmação
@@ -754,6 +803,16 @@ confirmação, e o token em si nunca aparece em `/gate`. Descartar pelo `id` pas
 mesmo `discardDraft` do agente (com auditoria). Aprovar continua sendo só no agente, depois
 de mostrar o preview ao humano. Envios em andamento vêm dos `abortFlags` em memória e são
 canceláveis por `POST /send/cancel` com o `sendId`.
+
+### Seletor de conta
+
+Com 2 ou mais contas em `/instances`, o rótulo do topo vira um botão com menu. Cada conta é
+um `<a href>` para `/dashboard/` do daemon dela, no mesmo protocolo e hostname da página:
+aberta na porta do daemon desta instância, o link usa a porta do daemon da outra; aberta na
+porta pública, usa a porta pública da outra; sem correspondência, a conta aparece sem link.
+Nenhum token vai no link: cada origem guarda o seu. A lista é buscada fora do `Promise.all`
+do refresh, então uma conta lenta ou fora do ar nunca atrasa nem derruba o painel. Abaixo
+de 480px de largura, o texto "wa-bridge" sai do topo para o seletor caber.
 
 ### Telefone real por trás de LID (`phoneJid` / `senderPhoneJid`)
 

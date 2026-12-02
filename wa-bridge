@@ -18,9 +18,9 @@
 # Com o serviço instalado, start/stop/restart viram comandos do launchd: o script nunca
 # sobe um processo próprio ao lado do serviço.
 #
-# Variáveis podem vir do ambiente ou de um `.env` na raiz do repo (ver .env.example).
-# O ambiente sempre ganha do `.env`: `WA_BRIDGE_PORT=7789 ./wa-bridge start` funciona
-# mesmo com outra porta no arquivo.
+# Variáveis podem vir do ambiente, de `$WA_BRIDGE_HOME/.env` (só desta instância) ou de um
+# `.env` na raiz do repo (ver .env.example), nessa ordem de prioridade:
+# `WA_BRIDGE_PORT=7789 ./wa-bridge start` funciona mesmo com outra porta nos arquivos.
 
 set -euo pipefail
 
@@ -28,7 +28,7 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # shellcheck source=./bin/load-dotenv.sh
 source "$REPO_DIR/bin/load-dotenv.sh"
-load_dotenv "$REPO_DIR/.env"
+load_wa_env "$REPO_DIR"
 
 HOME_DIR="${WA_BRIDGE_HOME:-$HOME/.wa-bridge}"
 HOME_DIR="${HOME_DIR/#\~/$HOME}"

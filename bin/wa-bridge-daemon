@@ -5,8 +5,9 @@
 #
 # - o Node é resolvido a cada boot (Node 24+, sem depender do PATH): trocar de versão no
 #   nvm não quebra o serviço, como acontecia com o caminho do node fixado no plist;
-# - o `.env` da raiz é lido aqui, porque o launchd não passa pelo script `./wa-bridge`.
-#   As variáveis do plist (WA_BRIDGE_HOME, WA_BRIDGE_PORT) ganham do `.env`.
+# - o `.env` da instância (`$WA_BRIDGE_HOME/.env`) e o da raiz são lidos aqui, porque o
+#   launchd não passa pelo script `./wa-bridge`. As variáveis do plist (WA_BRIDGE_HOME,
+#   WA_BRIDGE_PORT) ganham dos dois, e o da instância ganha do da raiz.
 #
 # `exec` troca o processo: o launchd manda o SIGTERM direto para o Node, que encerra
 # a API, o socket do WhatsApp e o banco de forma limpa.
@@ -19,7 +20,7 @@ ENTRY="$REPO_DIR/daemon/dist/index.js"
 
 # shellcheck source=./load-dotenv.sh
 source "$HERE/load-dotenv.sh"
-load_dotenv "$REPO_DIR/.env"
+load_wa_env "$REPO_DIR"
 
 # shellcheck source=./resolve-node.sh
 source "$HERE/resolve-node.sh"
