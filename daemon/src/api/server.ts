@@ -13,6 +13,7 @@ import type { Config } from '../config.js';
 import type { EventHub } from '../events/hub.js';
 import type { MediaProcessor } from '../media/processor.js';
 import type { Audit } from '../obs/audit.js';
+import type { InstanceDirectory } from '../obs/instances.js';
 import type { Metrics } from '../obs/metrics.js';
 import type { StatusProvider } from '../obs/status.js';
 import type { SendGate } from '../send/gate.js';
@@ -57,6 +58,7 @@ export interface ApiDeps {
   audit: Audit;
   events: EventHub;
   status: StatusProvider;
+  instances: InstanceDirectory;
   log: Logger;
 }
 
@@ -114,7 +116,7 @@ function resolveDashboardDir(): string {
 
 /** Monta a instância Fastify com todas as rotas do contrato. Quem chama `listen` é o `index.ts`. */
 export async function createApi(deps: ApiDeps): Promise<FastifyInstance> {
-  const { config, store, wa, media, gate, metrics, audit, events, status, log } = deps;
+  const { config, store, wa, media, gate, metrics, audit, events, status, instances, log } = deps;
 
   const app = Fastify({
     logger: false,
@@ -438,6 +440,9 @@ export async function createApi(deps: ApiDeps): Promise<FastifyInstance> {
 
   /** GET /status: saúde da instalação (versão, banco, mídia, serviço, retenção, fila, streams). */
   app.get('/status', async () => status.snapshot());
+
+  /** GET /instances: contas desta máquina para o seletor do painel (`WA_BRIDGE_INSTANCES`). */
+  app.get('/instances', async () => ({ instances: await instances.list() }));
 
   /** POST /send/cancel — sinaliza o abort flag de um envio em andamento. */
   app.post('/send/cancel', async (req) => {

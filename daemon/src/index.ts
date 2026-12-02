@@ -6,6 +6,7 @@ import { createApi } from './api/server.js';
 import { EventHub } from './events/hub.js';
 import { MediaProcessor } from './media/processor.js';
 import { Audit } from './obs/audit.js';
+import { InstanceDirectory } from './obs/instances.js';
 import { createLogger } from './obs/log.js';
 import { Metrics } from './obs/metrics.js';
 import { StatusProvider } from './obs/status.js';
@@ -57,9 +58,13 @@ async function main(): Promise<void> {
   const gate = new SendGate({ wa, store, log, metrics, audit, config });
 
   const status = new StatusProvider({ config, store, media, events });
+  const instances = new InstanceDirectory({ config, wa });
+  if (config.instances.length > 0 && !config.instances.some((i) => i.port === config.port)) {
+    log.warn({ port: config.port }, 'a porta desta instância não está em WA_BRIDGE_INSTANCES; o seletor do painel a põe no começo, sem porta pública');
+  }
 
   // 5. HTTP só sobe depois que tudo existe, para nunca servir 500 por dependência nula.
-  const api = await createApi({ config, store, wa, media, gate, metrics, audit, events, status, log });
+  const api = await createApi({ config, store, wa, media, gate, metrics, audit, events, status, instances, log });
 
   // Mensagem nova (ao vivo ou da fila offline) vai para o stream `/events`. Histórico
   // importado no pareamento não passa por `onMessage`.

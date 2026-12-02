@@ -21,6 +21,7 @@ const VARS = [
   'WA_SENDS_PER_DAY',
   'WA_NEW_CONTACTS_PER_DAY',
   'WA_CHAT_MIN_INTERVAL_SECONDS',
+  'WA_BRIDGE_INSTANCES',
 ] as const;
 const saved = new Map<string, string | undefined>();
 let dir: string;
@@ -103,6 +104,20 @@ test('limites de envio: 40 por dia, 3 conversas novas, 30s por conversa; 0 desli
   assert.equal(config.chatMinIntervalMs, 0);
   process.env.WA_SENDS_PER_DAY = '0';
   assert.throws(() => loadConfig(), /WA_SENDS_PER_DAY inválido/);
+});
+
+test('WA_BRIDGE_INSTANCES: sem a variável a lista é vazia; com ela, chega na config; inválida falha o boot', () => {
+  useHome('instances');
+  assert.deepEqual(loadConfig().instances, [], 'sem a variável o seletor fica desligado');
+
+  process.env.WA_BRIDGE_INSTANCES = '7788:8443,7789:8444';
+  assert.deepEqual(loadConfig().instances, [
+    { port: 7788, publicPort: 8443 },
+    { port: 7789, publicPort: 8444 },
+  ]);
+
+  process.env.WA_BRIDGE_INSTANCES = '7788,7788';
+  assert.throws(() => loadConfig(), /WA_BRIDGE_INSTANCES inválido/);
 });
 
 test('restrictStateDirs corrige pasta que já existia com 755', () => {

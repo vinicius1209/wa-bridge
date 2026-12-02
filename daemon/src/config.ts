@@ -34,6 +34,14 @@ export interface RetentionConfig {
   metricsDays: number;
 }
 
+/** Uma instância desta máquina, como vem de `WA_BRIDGE_INSTANCES`. */
+export interface InstanceRef {
+  /** Porta HTTP do daemon (em 127.0.0.1). */
+  port: number;
+  /** Porta que a tailnet (ou outro proxy) expõe para esse daemon; `null` se não houver. */
+  publicPort: number | null;
+}
+
 export interface QuietHours {
   startMinute: number;
   endMinute: number;
@@ -73,6 +81,8 @@ export interface Config {
   /** Nome com que o daemon aparece em "Aparelhos conectados" no celular (só no pareamento). */
   deviceName: string;
   retention: RetentionConfig;
+  /** Instâncias desta máquina para o seletor de conta do painel; vazia desliga o seletor. */
+  instances: InstanceRef[];
   logLevel: string;
   version: string;
   account: AccountInfo;
@@ -114,6 +124,38 @@ function intEnv(name: string, fallback: number, min: number): number {
     throw new Error(`${name} inválido: "${raw}" (esperado inteiro >= ${min})`);
   }
   return value;
+}
+
+/**
+ * Lê `WA_BRIDGE_INSTANCES` (`7788:8443,7789:8444`): porta do daemon e, opcional, a porta
+ * pública. Ausente ou vazia vira lista vazia; inválida falha o boot.
+ */
+export function parseInstances(raw: string | undefined): InstanceRef[] {
+  const text = raw?.trim();
+  if (!text) return [];
+  const invalid = (why: string): Error =>
+    new Error(`WA_BRIDGE_INSTANCES inválido: "${text}" (${why}; esperado "7788:8443,7789:8444")`);
+  const port = (value: string | undefined): number => {
+    if (value === undefined || !/^\d{1,5}$/.test(value)) throw invalid(`porta "${value ?? ''}" mal formada`);
+    const n = Number(value);
+    if (n < 1 || n > 65535) throw invalid(`porta ${n} fora de 1 a 65535`);
+    return n;
+  };
+
+  const instances: InstanceRef[] = [];
+  const seen = new Set<number>();
+  const seenPublic = new Set<number>();
+  for (const item of text.split(',')) {
+    const parts = item.trim().split(':');
+    if (parts.length > 2) throw invalid(`item "${item.trim()}" mal formado`);
+    const ref: InstanceRef = { port: port(parts[0]), publicPort: parts.length === 2 ? port(parts[1]) : null };
+    if (seen.has(ref.port)) throw invalid(`porta ${ref.port} repetida`);
+    if (ref.publicPort !== null && seenPublic.has(ref.publicPort)) throw invalid(`porta ${ref.publicPort} repetida`);
+    seen.add(ref.port);
+    if (ref.publicPort !== null) seenPublic.add(ref.publicPort);
+    instances.push(ref);
+  }
+  return instances;
 }
 
 /** Lê o Bearer token do disco; gera um na primeira execução com chmod 600. */
@@ -210,6 +252,7 @@ export function loadConfig(): Config {
       mediaDays: intEnv('WA_RETENTION_MEDIA_DAYS', 30, 0),
       metricsDays: intEnv('WA_RETENTION_METRICS_DAYS', 30, 0),
     },
+    instances: parseInstances(process.env.WA_BRIDGE_INSTANCES),
     logLevel: process.env.LOG_LEVEL ?? 'info',
     version: VERSION,
     account: loadAccount(home),
