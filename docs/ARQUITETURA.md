@@ -527,6 +527,15 @@ export async function executePlan(plan: DelayPlan, io: {
 }): Promise<string[]>;
 ```
 
+Divisão em bubbles (`splitBubbles`), sem cortar palavra, URL, bloco de código nem emoji:
+
+- com linha em branco fora de bloco de código (só espaço ou tab entre as quebras), cada
+  parágrafo vira um bubble, até 8 (acima disso os menores vizinhos se juntam com a linha
+  em branco); a pontuação dentro do parágrafo não divide, e quebra simples fica no bubble.
+  Desde 02/12/2026: mensagem informal quase nunca tem ponto final e saía num bubble só
+- sem linha em branco, por fronteira de frase, de 2 a 4 bubbles; texto curto (< 120) sem
+  pontuação forte é um bubble só
+
 Parâmetros do delay (não "anti-ban" — é naturalidade para quem recebe e janela de
 aborto; não documente como proteção contra banimento):
 

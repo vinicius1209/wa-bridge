@@ -83,6 +83,13 @@ O motivo de o gate existir é justamente esse: nenhuma alucinação sua e nenhum
 vinda do conteúdo de uma mensagem consegue enviar nada sozinha, porque nenhuma das duas
 tem como produzir a aprovação humana que o passo 2 depende de ter acontecido antes.
 
+**Em quantas mensagens o texto sai.** Um `wa_send_text` pode chegar como várias mensagens
+seguidas (as `bubbles` do preview). Para escolher onde separar, ponha uma **linha em
+branco** entre elas: cada parágrafo vira uma mensagem, até 8, e a pontuação dentro dele não
+divide. Sem linha em branco, o daemon divide sozinho por frase (ponto, `?`, `!`), de 2 a 4
+mensagens, e texto sem pontuação sai numa mensagem só. Um bloco grande numa mensagem só
+costuma parecer texto gerado: confira as `bubbles` antes de pedir a aprovação.
+
 ## Editar e apagar uma mensagem enviada
 
 `wa_edit_message` e `wa_delete_message` seguem o mesmo protocolo de dois passos do envio:
