@@ -780,6 +780,9 @@ export class WhatsAppConnection {
   private handleIncomingMessage(raw: WAMessage, source: IngestSource = 'live'): boolean {
     const remoteJid = raw.key.remoteJid;
     if (!remoteJid) return false;
+    // Status não é conversa. O de grupo (Baileys 7.2+) chega com o JID do próprio grupo e
+    // só o `statusKind` o distingue; sem isso entraria no meio das mensagens do grupo.
+    if (isBroadcastJid(remoteJid) || raw.statusKind) return false;
 
     // Edição e "apagar para todos" mudam a original, em qualquer origem; não viram mensagem.
     const parsed = toMessageChange(raw, remoteJid);

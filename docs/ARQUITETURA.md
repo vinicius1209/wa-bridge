@@ -302,6 +302,10 @@ não está no banco é ignorada. A reentrega da original (`upsertMessage`) não 
 edição nem traz de volta a apagada. Na subida, `reapplyStoredChanges` faz o mesmo com as
 edições e exclusões que versões anteriores gravaram como `unknown` e apaga essas linhas.
 
+Nas três origens, status e broadcast ficam de fora: `status@broadcast`, JID terminando em
+`@broadcast` ou `@newsletter`, e qualquer mensagem com `statusKind`. O status de grupo
+(Baileys 7.2+) chega com o JID do próprio grupo, e só o `statusKind` o separa das
+mensagens do grupo.
 
 - **ao vivo** (`messages.upsert` com `notify`): `upsertMessage`, soma em não lidas,
   dispara `onMessage` (e o stream `/events`).
