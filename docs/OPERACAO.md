@@ -303,7 +303,7 @@ Causas mais comuns de falha de pareamento, em ordem de probabilidade:
 
 ### Versão do Baileys
 
-Pinada em **`7.1.1`**, versão exata. A linha 7 trouxe o que a 6.7.24 não tinha: reenvio
+Pinada em **`7.2.0`**, versão exata. A linha 7 trouxe o que a 6.7.24 não tinha: reenvio
 automático de mensagem que não decifrou, leitura do histórico embutido no pareamento e o
 mapeamento LID -> telefone. Uma sessão pareada na 6.7.24 continua valendo na 7. Antes de
 trocar de versão, faça backup de `auth/` e do banco, e confira no log que a sessão abre e

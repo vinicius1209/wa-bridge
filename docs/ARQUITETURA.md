@@ -30,7 +30,7 @@ e não contém nenhuma lógica de negócio — só traduz tool call → HTTP →
 ## Stack
 
 - **Runtime**: Node 24 (ESM, `"type": "module"`), TypeScript 5.7 em strict.
-- **WhatsApp**: `@whiskeysockets/baileys` pinado em **`7.1.1`** (tag `latest`),
+- **WhatsApp**: `@whiskeysockets/baileys` pinado em **`7.2.0`** (tag `latest`),
   versão exata, sem `^`: atualização só de propósito, validando a sessão.
 - **DB**: `node:sqlite` nativo (sem `better-sqlite3`, sem dependência nativa).
 - **HTTP**: Fastify 5. **Logs**: Pino 10. **MCP**: `@modelcontextprotocol/sdk` 1.x.
