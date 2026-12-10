@@ -313,7 +313,10 @@ mensagens do grupo.
 - **fila offline** (`messages.upsert` com `append`): o que ficou no servidor enquanto o
   daemon estava fora, entregue na reconexão. Antes era descartado. Entra com
   `insertMessageIfNew` (repetida não duplica nem soma de novo), soma em não lidas e
-  dispara `onMessage`.
+  dispara `onMessage`. O servidor entrega a fila em lotes de 100, um por pedido, e segura
+  o resto (inclusive o que chega ao vivo) até o próximo pedido. Desde a 7.2.0 o próprio
+  Baileys pede lote após lote até o `ib > offline`; o daemon não pede nada por conta
+  própria (antes tinha um drenador para a 7.0, que só pedia o primeiro lote).
 - **histórico** (`messaging-history.set`): o que o celular manda logo depois do
   pareamento, filtrado para os últimos `WA_HISTORY_DAYS` dias, sem status, newsletter nem
   lista de transmissão. Entra com `insertMessageIfNew`, **não** soma em não lidas, **não**
