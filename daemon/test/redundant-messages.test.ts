@@ -40,6 +40,35 @@ function child(id: string, associationType: number, inner: Record<string, unknow
   });
 }
 
+test('status, de pessoa ou de grupo, e broadcast não entram como conversa', () => {
+  const store = new Store(join(dir, 'status.db'));
+  store.migrate();
+  try {
+    const wa = new WhatsAppConnection({
+      store, log: pino({ level: 'silent' }), metrics: { recordCall: () => {} },
+      home: dir, historyDays: 7, deviceName: 'wa-bridge',
+    });
+    const ingest = (m: WAMessage, source: 'live' | 'offline' = 'live') =>
+      (wa as unknown as { handleIncomingMessage(raw: WAMessage, source: string): boolean }).handleIncomingMessage(m, source);
+    const GRUPO = '120363000000000000@g.us';
+    const texto = { conversation: 'oi' };
+    const msg = (id: string, remoteJid: string, extra: Record<string, unknown> = {}) =>
+      ({ key: { remoteJid, id, fromMe: false, participant: ANA }, message: texto, messageTimestamp: 1_800_000_000, ...extra }) as unknown as WAMessage;
+
+    assert.equal(ingest(msg('st', 'status@broadcast', { statusKind: 'personal' })), false);
+    assert.equal(ingest(msg('st-offline', 'status@broadcast'), 'offline'), false);
+    assert.equal(ingest(msg('lista', '1668693821@broadcast')), false);
+    assert.equal(ingest(msg('canal', '120363000000000001@newsletter')), false);
+    assert.equal(ingest(msg('st-grupo', GRUPO, { statusKind: 'group' })), false, 'status de grupo vem com o JID do grupo');
+    for (const id of ['st', 'st-offline', 'lista', 'canal', 'st-grupo']) assert.equal(store.getMessage(id), null, id);
+
+    assert.equal(ingest(msg('no-grupo', GRUPO)), true, 'mensagem comum do grupo continua entrando');
+    assert.equal(store.listChats({ limit: 10, onlyUnread: false }).length, 1);
+  } finally {
+    store.close();
+  }
+});
+
 test('os números batem com o enum do Baileys', () => {
   for (const [name, id] of Object.entries(MEDIA_COPY_ASSOCIATION_TYPES)) {
     assert.equal((Assoc as unknown as Record<string, number>)[name], id, name);

@@ -149,6 +149,49 @@ test('splitBubbles: frase que termina em número no meio da linha continua sendo
   ]);
 });
 
+test('splitBubbles: linha em branco separa bubbles, mesmo sem ponto final e em texto curto', () => {
+  assert.deepEqual(splitBubbles('Show, João\n\nDá pra começar agora mesmo\n\nQualquer dúvida me chama aqui'), [
+    'Show, João',
+    'Dá pra começar agora mesmo',
+    'Qualquer dúvida me chama aqui',
+  ]);
+  assert.deepEqual(splitBubbles('oi\n \t\ntudo bem'), ['oi', 'tudo bem'], 'linha só com espaço também é linha em branco');
+});
+
+test('splitBubbles: com linha em branco, a pontuação dentro do parágrafo não divide', () => {
+  assert.deepEqual(splitBubbles('Oi. Tudo bem?\n\nMe avisa. Valeu.'), ['Oi. Tudo bem?', 'Me avisa. Valeu.']);
+  assert.deepEqual(splitBubbles('Primeira linha\nsegunda linha\n\nOutro'), ['Primeira linha\nsegunda linha', 'Outro'],
+    'quebra simples continua dentro do mesmo bubble');
+});
+
+test('splitBubbles: URL no fim de um parágrafo sai inteira', () => {
+  const url = 'https://libreta.com.br/professor-de-padel?utm_source=instagram&utm_medium=anuncio&utm_campaign=teste-dez';
+  assert.deepEqual(splitBubbles(`Cria a conta pelo link\n\n${url}\n\nQualquer dúvida me chama`), [
+    'Cria a conta pelo link',
+    url,
+    'Qualquer dúvida me chama',
+  ]);
+});
+
+test('splitBubbles: linha em branco dentro de bloco de código não separa', () => {
+  const bloco = '```\nlinha um\n\nlinha dois\n```';
+  assert.deepEqual(splitBubbles(`Rode isto\n\n${bloco}\n\nDepois me conta`), ['Rode isto', bloco, 'Depois me conta']);
+  assert.deepEqual(splitBubbles(`Rode isto:\n${bloco}\nDepois me conta. Valeu.`), [
+    'Rode isto:',
+    bloco,
+    'Depois me conta.',
+    'Valeu.',
+  ], 'sem linha em branco fora do código, continua a divisão por frase');
+});
+
+test('splitBubbles: mais de 8 parágrafos são mesclados até 8, com a linha em branco entre eles', () => {
+  const paragrafos = Array.from({ length: 10 }, (_, i) => `parágrafo ${i + 1}`);
+  const bubbles = splitBubbles(paragrafos.join('\n\n'));
+  assert.equal(bubbles.length, 8);
+  assert.ok(bubbles.some((b) => b.includes('\n\n')), 'os mesclados mantêm a linha em branco');
+  assert.deepEqual(palavras(bubbles.join(' ')), palavras(paragrafos.join(' ')));
+});
+
 // --------------------------------------------------------------- planDelay
 
 test('planDelay: com a mesma seed o plano é idêntico; seeds diferentes variam', () => {

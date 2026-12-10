@@ -185,6 +185,62 @@ Depois de mudar o código: `npm run build` e `./wa-bridge restart`.
 Logs do serviço: `~/.wa-bridge/logs/daemon.log` (o principal), mais `launchd.out.log` e
 `launchd.err.log` (o `./wa-bridge logs` acompanha os três).
 
+## Mais de um número (ex.: pessoal e Business)
+
+Cada número é uma instância com pasta de estado, porta, serviço, token e servidor MCP
+próprios. As instâncias nunca dividem `auth/`. O WhatsApp Business conecta igual ao
+pessoal, por Aparelhos conectados no app Business (a API oficial da Meta não serve). O
+risco de banimento é o mesmo do número pessoal.
+
+1. Crie a pasta da nova instância com um `.env` e um `account.json` só dela:
+
+   ```bash
+   mkdir -p ~/.wa-bridge-business && chmod 700 ~/.wa-bridge-business
+   cat > ~/.wa-bridge-business/.env <<'ENV'
+   WA_BRIDGE_PORT=7789
+   WA_DEVICE_NAME=wa-bridge Business
+   WHISPER_MODEL=~/.wa-bridge/models/ggml-large-v3-turbo.bin
+   ENV
+   cat > ~/.wa-bridge-business/account.json <<'JSON'
+   { "label": "Business", "color": "#16a34a",
+     "description": "WhatsApp Business: conversas com clientes. Use só quando o pedido for sobre o negócio." }
+   JSON
+   ```
+
+   O `.env` da instância ganha do `.env` da raiz, que continua valendo para as duas
+   (retenção, certificados...). Valor vazio não anula o da raiz (`WA_BRIDGE_INSTANCES=` no
+   `.env` da instância não desliga nada): para isso, tire a variável do `.env` da raiz. O `WHISPER_MODEL` aponta para o modelo que já existe, para
+   não baixar outra cópia. Com a porta ali, basta `WA_BRIDGE_HOME` nos comandos.
+
+2. Suba como serviço e pareie. O serviço ganha o rótulo `local.wa-bridge.7789`:
+
+   ```bash
+   WA_BRIDGE_HOME=~/.wa-bridge-business ./wa-bridge service install
+   WA_BRIDGE_HOME=~/.wa-bridge-business ./wa-bridge qr      # escaneie no app Business
+   WA_BRIDGE_HOME=~/.wa-bridge-business ./wa-bridge status
+   ```
+
+3. Seletor de conta no painel: liste as instâncias no `.env` da raiz (porta do daemon e,
+   se houver, a da tailnet) e reinicie as duas:
+
+   ```bash
+   WA_BRIDGE_INSTANCES=7788:8443,7789:8444
+   ```
+
+   Pela tailnet, cada instância precisa da própria regra, com a porta pública da lista:
+   `tailscale serve --bg --https=8444 http://127.0.0.1:7789`. O token de cada conta é
+   pedido uma vez em cada navegador (`WA_BRIDGE_HOME=~/.wa-bridge-business ./wa-bridge open`
+   abre o painel já autenticado no Mac).
+
+4. Agente: um servidor MCP por número, com nome próprio:
+
+   ```bash
+   WA_MCP_NAME=whatsapp-business WA_BRIDGE_HOME=~/.wa-bridge-business ./wa-bridge mcp-config
+   ```
+
+   A `description` do `account.json` vira a instrução desse servidor, então o agente sabe
+   qual número cada conjunto de tools controla. Os limites de envio valem por instância.
+
 ## Rodando como serviço no Linux (systemd, usuário)
 
 Crie `~/.config/systemd/user/wa-bridge.service` (ajuste os caminhos):
@@ -247,14 +303,15 @@ Causas mais comuns de falha de pareamento, em ordem de probabilidade:
 
 ### Versão do Baileys
 
-Pinada em **`7.0.0-rc14`**, versão exata. Ela ainda é um RC, mas trouxe o que a 6.7.24
-não tinha: reenvio automático de mensagem que não decifrou, leitura do histórico embutido
-no pareamento e o mapeamento LID -> telefone. Uma sessão pareada na 6.7.24 continua
-valendo na 7. Antes de trocar de versão, faça backup de `auth/` e do banco, e confira no
-log que a sessão abre e as mensagens chegam. Se o pareamento começar a falhar depois de
-uma atualização do WhatsApp (app ou protocolo), a **primeira coisa a testar** é subir a
-versão do Baileys (checando o changelog da tag antes de trocar), não reescrever a lógica
-de conexão.
+Pinada em **`7.2.0`**, versão exata. A linha 7 trouxe o que a 6.7.24 não tinha: reenvio
+automático de mensagem que não decifrou, leitura do histórico embutido no pareamento e o
+mapeamento LID -> telefone. Uma sessão pareada na 6.7.24 continua valendo na 7. Antes de
+trocar de versão, faça backup de `auth/` e do banco, e confira no log que a sessão abre e
+as mensagens chegam. Se o pareamento começar a falhar depois de uma atualização do
+WhatsApp (app ou protocolo), a **primeira coisa a testar** é subir a versão do Baileys
+(checando o changelog da tag antes de trocar), não reescrever a lógica de conexão. A 7.1.0
+deixou de receber atualizações de protocolo: fique na 7.1.1 ou acima, que passa a pegar as
+novas revisões do WhatsApp sozinha.
 
 ## Onde olhar quando algo falha
 

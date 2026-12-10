@@ -141,6 +141,34 @@ svg.ic { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none
   font-size: 12.5px; color: var(--text-2); font-weight: 500;
 }
 .instance::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+
+/* seletor de conta: só aparece com 2+ instâncias em WA_BRIDGE_INSTANCES */
+.account-switch { position: relative; }
+.account-btn { background: transparent; cursor: pointer; font: inherit; font-size: 12.5px; font-weight: 500; }
+.account-btn:hover, .account-btn[aria-expanded="true"] { color: var(--text); border-color: var(--accent); }
+.account-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.account-btn .chev-down { width: 12px; height: 12px; transform: rotate(90deg); transition: transform .15s var(--ease); }
+.account-btn[aria-expanded="true"] .chev-down { transform: rotate(-90deg); }
+.account-menu {
+  position: absolute; top: calc(100% + 8px); left: 0; z-index: 30;
+  min-width: 250px; max-width: calc(100vw - 32px); padding: 6px;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r);
+  box-shadow: 0 20px 50px -18px rgba(0, 0, 0, .55);
+  display: grid; gap: 2px; font-weight: 400; animation: fade .12s var(--ease);
+}
+.account-item {
+  display: grid; grid-template-columns: 10px minmax(0, 1fr) 16px; align-items: center; column-gap: 10px;
+  padding: 8px 10px; border-radius: var(--r-sm); color: var(--text); text-decoration: none;
+}
+a.account-item:hover, a.account-item:focus-visible { background: var(--surface-3); outline: none; }
+.account-item[aria-current="true"] { background: var(--accent-soft); }
+.account-item[aria-disabled="true"] { opacity: .62; cursor: default; }
+.account-item .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--dot, var(--text-3)); grid-row: span 2; }
+.account-item .name { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-item .meta { grid-column: 2; font-size: 12px; color: var(--state, var(--text-3)); }
+.account-item .tick { grid-row: 1 / span 2; grid-column: 3; color: var(--accent); }
+/* no celular o seletor ocupa o lugar do nome: o logo fica, o texto "wa-bridge" sai */
+@media (max-width: 480px) { .brand:has(#account-switch:not(.hidden)) > svg + span { display: none; } }
 .spacer { flex: 1; }
 .search-trigger {
   display: flex; align-items: center; gap: 10px;

@@ -240,6 +240,31 @@
     });
   }
 
+  // ------------------------------------------------------------ instâncias
+
+  /**
+   * Seletor de conta: três contas, uma fora do ar. A atual é a da `port` da query (ou a
+   * primeira) e, como no /health do mock, o rótulo e a cor dela vêm de `label` e `color`
+   * da query. `?mock=empty` tem uma conta só, e o seletor não aparece.
+   */
+  function instances(empty, selfState) {
+    var list = [
+      { port: 7788, publicPort: 8443, label: 'Pessoal', color: '#2563eb', state: 'open' },
+      { port: 7789, publicPort: 8444, label: 'Business', color: '#16a34a', state: 'pairing' },
+      { port: 7790, publicPort: null, label: null, color: null, state: 'offline' }
+    ];
+    if (empty) list = list.slice(0, 1);
+    var current = Number(qs.get('port'));
+    var selfIndex = Math.max(0, list.map(function (i) { return i.port; }).indexOf(current));
+    return list.map(function (inst, i) {
+      var self = i === selfIndex;
+      return { port: inst.port, publicPort: inst.publicPort,
+        label: self ? qs.get('label') || null : inst.label,
+        color: self ? qs.get('color') || null : inst.color,
+        state: self ? selfState : inst.state, self: self };
+    });
+  }
+
   // ------------------------------------------------------------- roteador
 
   function fetchMock(path, method, body, variant, state) {
@@ -277,6 +302,8 @@
           resolve({ cancelled: true, stage: 'typing' });
         } else if (path.indexOf('/status') === 0) {
           resolve(status(empty));
+        } else if (path.indexOf('/instances') === 0) {
+          resolve({ instances: instances(empty, sessions[sessionVariant].state) });
         } else if (path.indexOf('/search') === 0) {
           var q = new URLSearchParams(path.split('?')[1] || '').get('q') || '';
           resolve({ hits: empty ? [] : searchHits(q) });

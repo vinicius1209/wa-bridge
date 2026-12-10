@@ -22,7 +22,18 @@ const PRESENCE_REFRESH_MS = 8000; // a presença "composing"/"paused" expira no 
 const NETWORK_PER_BUBBLE_MS = 2600;
 const MIN_BUBBLES = 2;
 const MAX_BUBBLES = 4;
+/**
+ * Teto quando quem escreveu separou as mensagens com linha em branco: a divisão é
+ * explícita, então cabe mais do que na divisão automática por frase.
+ */
+const MAX_PARAGRAPH_BUBBLES = 8;
 const SHORT_TEXT_THRESHOLD = 120;
+/**
+ * Linha em branco (só espaço ou tab entre as quebras) separa mensagens. Mensagem
+ * informal de WhatsApp quase nunca tem ponto final, e sem isso o texto inteiro saía
+ * num bubble só, com cara de texto gerado.
+ */
+const PARAGRAPH_BREAK_RE = /\n[ \t]*\n/g;
 const LARGE_FENCE_RE = /```[\s\S]*?```/g;
 const URL_RE = /(https?:\/\/\S+|www\.\S+)/gi;
 // fronteira de frase: terminador(es) + fecho opcional de aspas/parênteses + espaço,
@@ -126,7 +137,54 @@ function maskSpans(text: string, spans: Span[]): string {
   return out;
 }
 
-/** Divide `text` em 2-4 bubbles por fronteira de frase, sem cortar palavra/URL/código/emoji. */
+type Segment = { text: string; isCode: boolean };
+
+/**
+ * Corta `text` nas posições de `cuts` (já ordenadas, com 0 e o fim), apara cada pedaço
+ * e descarta os vazios. Pedaço que começa num bloco de código é marcado como código.
+ */
+function segmentsAt(text: string, cuts: number[], codeSpans: Span[]): Segment[] {
+  const codeStarts = new Set(codeSpans.map((s) => s.start));
+  const segments: Segment[] = [];
+  for (let i = 0; i < cuts.length - 1; i++) {
+    const start = cuts[i] as number;
+    const end = cuts[i + 1] as number;
+    const content = text.slice(start, end).trim();
+    if (content.length === 0) continue;
+    segments.push({ text: content, isCode: codeStarts.has(start) });
+  }
+  return segments;
+}
+
+/** Mescla vizinhos simples (nunca um bloco de código), os menores primeiro, até caber em `limit`. */
+function mergeToLimit(segments: Segment[], limit: number, joiner: string): Segment[] {
+  const out = [...segments];
+  while (out.length > limit) {
+    let mergeAt = -1;
+    let smallest = Infinity;
+    for (let i = 0; i < out.length - 1; i++) {
+      const a = out[i] as Segment;
+      const b = out[i + 1] as Segment;
+      if (a.isCode || b.isCode) continue;
+      const combined = a.text.length + b.text.length;
+      if (combined < smallest) {
+        smallest = combined;
+        mergeAt = i;
+      }
+    }
+    if (mergeAt === -1) break; // só restam blocos de código isolados; não há o que mesclar
+    const a = out[mergeAt] as Segment;
+    const b = out[mergeAt + 1] as Segment;
+    out.splice(mergeAt, 2, { text: `${a.text}${joiner}${b.text}`, isCode: false });
+  }
+  return out;
+}
+
+/**
+ * Divide `text` em bubbles sem cortar palavra/URL/código/emoji. Com linha em branco fora
+ * de bloco de código, cada parágrafo vira um bubble (até 8) e a pontuação dentro dele não
+ * divide; sem linha em branco, divide por fronteira de frase em 2-4 bubbles.
+ */
 export function splitBubbles(text: string): string[] {
   const trimmed = text.trim();
   if (trimmed.length === 0) return [];
@@ -135,6 +193,19 @@ export function splitBubbles(text: string): string[] {
   const maskedForCode = maskSpans(trimmed, codeSpans);
   const urlSpans = findUrls(maskedForCode);
   const fullyMasked = maskSpans(maskedForCode, urlSpans);
+
+  // Linha em branco é a divisão que quem escreveu escolheu: ela manda, inclusive em texto curto.
+  const paragraphBreaks = [...fullyMasked.matchAll(PARAGRAPH_BREAK_RE)].map((m) => m.index);
+  if (paragraphBreaks.length > 0) {
+    const cuts = new Set<number>([0, trimmed.length, ...paragraphBreaks]);
+    for (const span of codeSpans) {
+      cuts.add(span.start);
+      cuts.add(span.end);
+    }
+    const segments = segmentsAt(trimmed, [...cuts].sort((a, b) => a - b), codeSpans);
+    if (segments.length === 0) return [trimmed];
+    return mergeToLimit(segments, MAX_PARAGRAPH_BUBBLES, '\n\n').map((s) => s.text);
+  }
 
   // Texto curto sem pontuação forte: um bubble só, sempre.
   if (trimmed.length < SHORT_TEXT_THRESHOLD && codeSpans.length === 0 && !STRONG_PUNCT_RE.test(trimmed)) {
@@ -159,44 +230,11 @@ export function splitBubbles(text: string): string[] {
   forced.add(0);
   forced.add(trimmed.length);
 
-  const cuts = [...forced].sort((a, b) => a - b);
-  const codeStarts = new Set(codeSpans.map((s) => s.start));
-
-  type Segment = { text: string; isCode: boolean };
-  const segments: Segment[] = [];
-  for (let i = 0; i < cuts.length - 1; i++) {
-    const start = cuts[i] as number;
-    const end = cuts[i + 1] as number;
-    const raw = trimmed.slice(start, end);
-    const content = raw.trim();
-    if (content.length === 0) continue;
-    segments.push({ text: content, isCode: codeStarts.has(start) });
-  }
-
+  const segments = segmentsAt(trimmed, [...forced].sort((a, b) => a - b), codeSpans);
   if (segments.length === 0) return [trimmed];
 
-  // Comprime excesso de bubbles (>4) mesclando vizinhos simples (nunca um bloco de código).
-  while (segments.length > MAX_BUBBLES) {
-    let mergeAt = -1;
-    let smallest = Infinity;
-    for (let i = 0; i < segments.length - 1; i++) {
-      const a = segments[i] as Segment;
-      const b = segments[i + 1] as Segment;
-      if (a.isCode || b.isCode) continue;
-      const combined = a.text.length + b.text.length;
-      if (combined < smallest) {
-        smallest = combined;
-        mergeAt = i;
-      }
-    }
-    if (mergeAt === -1) break; // só restam blocos de código isolados; não há o que mesclar
-    const a = segments[mergeAt] as Segment;
-    const b = segments[mergeAt + 1] as Segment;
-    segments.splice(mergeAt, 2, { text: `${a.text} ${b.text}`, isCode: false });
-  }
-
   void MIN_BUBBLES; // documentado no contrato como meta, não como mínimo rígido quando não há fronteira natural
-  return segments.map((s) => s.text);
+  return mergeToLimit(segments, MAX_BUBBLES, ' ').map((s) => s.text);
 }
 
 /** Produz o plano de delay humano para os bubbles. Com `seed`, é determinístico. */

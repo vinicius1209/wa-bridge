@@ -3,7 +3,7 @@
  *
  * Modo mock: abra com ?mock=1 (dados completos), ?mock=empty, ?mock=error, ?mock=pairing
  * ou ?mock=close para exercitar cada estado sem o daemon. Identidade da instância no mock:
- * &label=Trabalho&color=%23F7B00D.
+ * &label=Trabalho&color=%23F7B00D; a conta atual no seletor: &port=7789.
  *
  * Segurança: texto de mensagem é de terceiros. Tudo que vem do daemon entra na página
  * só por textContent (nunca innerHTML).
@@ -47,7 +47,8 @@
     qrSeenAt: 0,
     eventsCtl: null,
     eventsRetry: null,
-    mockFeed: null
+    mockFeed: null,
+    pendingInstances: null
   };
 
   // ---------------------------------------------------------------- utils
@@ -275,7 +276,8 @@
     ['brand-account', 'auth-account'].forEach(function (id) {
       var node = $(id);
       node.textContent = label || '';
-      node.classList.toggle('hidden', !label);
+      var switcherOn = id === 'brand-account' && !$('account-switch').classList.contains('hidden');
+      node.classList.toggle('hidden', !label || switcherOn);
     });
     document.title = label ? label + ' · wa-bridge' : 'wa-bridge · painel';
     if (account.tokenPath) $('auth-token-path').textContent = tildify(account.tokenPath);
@@ -308,6 +310,131 @@
     return path.replace(/^\/Users\/[^/]+/, '~').replace(/^\/home\/[^/]+/, '~');
   }
 
+  // --------------------------------------------------------- seletor de conta
+
+  /*
+   * Com mais de um número na máquina (WA_BRIDGE_INSTANCES), o daemon lista as contas em
+   * /instances e o rótulo do topo vira um seletor. Cada conta é um link para o painel do
+   * daemon dela: nenhum token passa de uma conta para a outra, cada origem pede o seu.
+   */
+  var INSTANCE_STATE = {
+    open: ['Conectado', 'var(--ok)'],
+    pairing: ['Aguardando pareamento', 'var(--warn)'],
+    connecting: ['Conectando', 'var(--warn)'],
+    close: ['Desconectado', 'var(--err)'],
+    offline: ['Fora do ar', 'var(--err)'],
+    unknown: ['Desconhecido', 'var(--text-3)']
+  };
+  var HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+
+  /** Busca a lista à parte do refresh: falha aqui só esconde o seletor até o próximo ciclo. */
+  function loadInstances() {
+    apiFetch('/instances').then(function (res) {
+      renderSwitcher((res && res.instances) || []);
+    }, function (err) {
+      if (!err || err.code !== 'UNAUTHORIZED') renderSwitcher([]);
+    });
+  }
+
+  /**
+   * Endereço do painel de outra conta, na mesma origem em que este está aberto: na porta do
+   * daemon se a página veio direto dele, na porta pública (tailnet) se veio por ela.
+   */
+  function instanceHref(inst, self) {
+    if (inst.self) return null;
+    if (MOCK) {
+      return '?mock=' + encodeURIComponent(MOCK) + '&port=' + inst.port +
+        '&label=' + encodeURIComponent(inst.label || '') + '&color=' + encodeURIComponent(inst.color || '');
+    }
+    var current = location.port ? Number(location.port) : (location.protocol === 'https:' ? 443 : 80);
+    var port = null;
+    if (current === self.port) port = inst.port;
+    else if (self.publicPort && current === self.publicPort) port = inst.publicPort;
+    if (!port) return null;
+    return location.protocol + '//' + location.hostname + ':' + port + '/dashboard/';
+  }
+
+  function renderSwitcher(list) {
+    var menu = $('account-menu');
+    if (!menu.classList.contains('hidden')) { state.pendingInstances = list; return; }
+    var self = list.filter(function (i) { return i.self; })[0];
+    var on = list.length >= 2 && !!self;
+    $('account-switch').classList.toggle('hidden', !on);
+    $('brand-account').classList.toggle('hidden', on || !$('brand-account').textContent);
+    if (!on) return;
+
+    $('account-btn-label').textContent = self.label || 'porta ' + self.port;
+    clear(menu);
+    list.forEach(function (inst) {
+      var href = instanceHref(inst, self);
+      var item = el(href ? 'a' : 'div', 'account-item');
+      item.setAttribute('role', 'menuitem');
+      if (href) item.href = href;
+      if (inst.self) item.setAttribute('aria-current', 'true');
+      else if (!href) item.setAttribute('aria-disabled', 'true');
+
+      var dot = el('span', 'dot');
+      if (inst.color && HEX_COLOR.test(inst.color)) dot.style.setProperty('--dot', inst.color);
+      item.appendChild(dot);
+      item.appendChild(el('span', 'name', inst.label || 'porta ' + inst.port));
+      var st = INSTANCE_STATE[inst.state] || INSTANCE_STATE.unknown;
+      var meta = el('span', 'meta', inst.self || href ? st[0] : st[0] + ' · sem endereço para esta origem');
+      meta.style.setProperty('--state', st[1]);
+      item.appendChild(meta);
+      if (inst.self) item.appendChild(icon('i-check', 'tick'));
+      menu.appendChild(item);
+    });
+  }
+
+  function openAccountMenu() {
+    $('account-menu').classList.remove('hidden');
+    $('account-btn').setAttribute('aria-expanded', 'true');
+    var first = $('account-menu').querySelector('a.account-item') || $('account-menu').querySelector('.account-item');
+    if (first && first.focus) first.focus();
+  }
+
+  function closeAccountMenu(returnFocus) {
+    if ($('account-menu').classList.contains('hidden')) return;
+    $('account-menu').classList.add('hidden');
+    $('account-btn').setAttribute('aria-expanded', 'false');
+    if (returnFocus) $('account-btn').focus();
+    if (state.pendingInstances) {
+      var list = state.pendingInstances;
+      state.pendingInstances = null;
+      renderSwitcher(list);
+    }
+  }
+
+  function bindAccountMenu() {
+    $('account-btn').addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      if ($('account-menu').classList.contains('hidden')) openAccountMenu(); else closeAccountMenu(false);
+    });
+    $('account-menu').addEventListener('click', function (ev) {
+      if (ev.target.closest('a.account-item')) closeAccountMenu(false);
+    });
+    $('account-menu').addEventListener('keydown', function (ev) {
+      if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
+      ev.preventDefault();
+      var links = Array.prototype.slice.call(this.querySelectorAll('a.account-item'));
+      if (!links.length) return;
+      var i = links.indexOf(document.activeElement);
+      links[(i + (ev.key === 'ArrowDown' ? 1 : -1) + links.length) % links.length].focus();
+    });
+    document.addEventListener('click', function (ev) {
+      if (!ev.target.closest('#account-switch')) closeAccountMenu(false);
+    });
+    // Tab para fora do menu fecha também: aberto, ele segura a lista no estado antigo. Só
+    // quando o foco vai para outro elemento: no Safari o clique no botão não dá foco a ele
+    // (relatedTarget nulo), e clique fora já fecha pelo handler acima.
+    $('account-switch').addEventListener('focusout', function (ev) {
+      if (ev.relatedTarget && !this.contains(ev.relatedTarget)) closeAccountMenu(false);
+    });
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && !$('account-menu').classList.contains('hidden')) closeAccountMenu(true);
+    });
+  }
+
   // ---------------------------------------------------------------- refresh
 
   function refreshAll() {
@@ -333,6 +460,7 @@
       };
       if (!identityLoaded) loadIdentity();
       renderAll();
+      loadInstances();
       state.lastUpdated = Date.now();
       startEvents();
     }).catch(function (err) {
@@ -1061,6 +1189,7 @@
   var search = { seq: 0, timer: null, selected: 0 };
 
   function openPalette() {
+    closeAccountMenu(false);
     var p = $('palette');
     p.classList.add('open');
     p.setAttribute('aria-hidden', 'false');
@@ -1174,6 +1303,7 @@
   // ------------------------------------------------------------------- init
 
   function bindEvents() {
+    bindAccountMenu();
     $('token-submit').addEventListener('click', submitToken);
     $('token-input').addEventListener('keydown', function (e) { if (e.key === 'Enter') submitToken(); });
     $('change-token').addEventListener('click', function () { showAuthScreen(null); });
